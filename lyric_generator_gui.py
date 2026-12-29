@@ -1,0 +1,574 @@
+#!/usr/bin/env python3
+"""
+Lyric Generator & Advanced Rhyme Analyzer (GUI)
+Tuned for artists who use heavy slant, multi-syllabic and internal rhymes,
+while keeping pair counts realistic.
+"""
+
+import tkinter as tk
+from tkinter import ttk, scrolledtext, messagebox, filedialog
+import requests
+import re
+import json
+import time
+import threading
+from collections import defaultdict
+from typing import List, Dict, Optional
+import pronouncing
+from string import ascii_uppercase
+
+# ============================================================
+# Configuration
+# ============================================================
+USER_AGENT = "LyricGeneratorGUI/1.4 (https://github.com/StinkMink/LyricAnalyzer)"
+BASE_URL = "https://lrclib.net"
+HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+REQUEST_DELAY = 0.4
+
+# ============================================================
+# Phonetic helpers – controlled expansive slant
+# ============================================================
+
+VOWEL_FAMILIES = {
+    "IY": "high_front", "IH": "high_front",
+    "EY": "mid_front", "EH": "mid_front", "AE": "mid_front",
+    "UW": "high_back", "UH": "high_back",
+    "OW": "mid_back", "AO": "mid_back", "AA": "mid_back",
+    "AH": "central", "ER": "central", "AW": "central", "AY": "central", "OY": "central",
+}
+
+def get_phones(word: str) -> Optional[List[str]]:
+    word = re.sub(r"[^\w']", "", word.lower())
+    if not word:
+        return None
+    phones_list = pronouncing.phones_for_word(word)
+    if not phones_list:
+        return None
+    return phones_list[0].split()
+
+def get_vowel_nucleus(phones: List[str]) -> Optional[str]:
+    for p in reversed(phones):
+        if p[-1].isdigit():
+            return p[:-1]
+    return None
+
+def rhyming_tail(phones: List[str], syllables: int = 1) -> str:
+    if not phones:
+        return ""
+    stress_pos = [i for i, p in enumerate(phones) if p[-1] in "12"]
+    if not stress_pos:
+        for i in range(len(phones)-1, -1, -1):
+            if phones[i][-1].isdigit():
+                stress_pos = [i]
+                break
+    if not stress_pos:
+        return " ".join(phones[-3:])
+    start = stress_pos[-min(syllables, len(stress_pos))]
+    return " ".join(phones[start:])
+
+def is_expansive_slant(tail_a: str, tail_b: str) -> bool:
+    """Permissive but controlled slant matching."""
+    if not tail_a or not tail_b:
+        return False
+    pa = tail_a.split()
+    pb = tail_b.split()
+
+    va = get_vowel_nucleus(pa)
+    vb = get_vowel_nucleus(pb)
+    if not va or not vb:
+        return False
+
+    # Same nucleus
+    if va == vb:
+        return True
+
+    # Same vowel family
+    if VOWEL_FAMILIES.get(va) == VOWEL_FAMILIES.get(vb):
+        return True
+
+    # Shared final consonant
+    coda_a = [p for p in pa if not p[-1].isdigit()]
+    coda_b = [p for p in pb if not p[-1].isdigit()]
+    if coda_a and coda_b and coda_a[-1] == coda_b[-1]:
+        return True
+
+    return False
+
+def _next_scheme_letter(n: int) -> str:
+    if n < 26:
+        return ascii_uppercase[n]
+    result = ""
+    while n >= 0:
+        result = ascii_uppercase[n % 26] + result
+        n = n // 26 - 1
+    return result
+
+def analyze_rhymes(lines: List[str]) -> Dict:
+    """
+    Balanced rhyme analysis:
+    - Perfect end-rhymes grouped tightly
+    - Expansive slant only on end-of-line words (clustered)
+    - Realistic pair counts
+    """
+    tokenized = []
+    for line in lines:
+        words = re.findall(r"\b[\w']+\b", line)
+        tokenized.append([(w, get_phones(w)) for w in words])
+
+    # Focus on end-of-line words
+    end_candidates = []
+    for line_idx, tokens in enumerate(tokenized):
+        if not tokens:
+            continue
+        word, phones = tokens[-1]
+        if not phones:
+            continue
+        tail1 = rhyming_tail(phones, 1)
+        tail2 = rhyming_tail(phones, 2)
+        end_candidates.append({
+            "line": line_idx,
+            "word": word,
+            "tail1": tail1,
+            "tail2": tail2,
+            "phones": phones
+        })
+
+    # ----- Perfect end-rhyme families -----
+    perfect_groups = defaultdict(list)
+    for c in end_candidates:
+        if c["tail1"]:
+            perfect_groups[c["tail1"]].append(c)
+
+    families = {}
+    family_id = 0
+    used_lines = set()
+
+    for tail, items in perfect_groups.items():
+        if len(items) < 2:
+            continue
+        key = f"P{family_id}"
+        families[key] = {
+            "type": "perfect",
+            "tail": tail,
+            "words": sorted(set(i["word"] for i in items)),
+            "lines": [i["line"] for i in items]
+        }
+        for i in items:
+            used_lines.add(i["line"])
+        family_id += 1
+
+    # ----- Controlled expansive slant (remaining end words only) -----
+    remaining = [c for c in end_candidates if c["line"] not in used_lines]
+
+    slant_clusters = []
+    assigned = set()
+
+    for i, a in enumerate(remaining):
+        if a["line"] in assigned:
+            continue
+        cluster = [a]
+        assigned.add(a["line"])
+        for b in remaining[i+1:]:
+            if b["line"] in assigned:
+                continue
+            if (is_expansive_slant(a["tail1"], b["tail1"]) or
+                is_expansive_slant(a["tail2"], b["tail2"]) or
+                is_expansive_slant(a["tail1"], b["tail2"])):
+                cluster.append(b)
+                assigned.add(b["line"])
+        if len(cluster) >= 2:
+            slant_clusters.append(cluster)
+
+    for cluster in slant_clusters:
+        key = f"S{family_id}"
+        families[key] = {
+            "type": "slant",
+            "tail": " ~ ".join(sorted(set(c["tail1"] for c in cluster if c["tail1"]))),
+            "words": sorted(set(c["word"] for c in cluster)),
+            "lines": [c["line"] for c in cluster]
+        }
+        family_id += 1
+
+    # Realistic pair count
+    total_pairs = 0
+    for f in families.values():
+        n = len(f["lines"])
+        total_pairs += n * (n - 1) // 2
+
+    # Classic scheme letters
+    end_scheme = []
+    letter_map = {}
+    next_idx = 0
+    for c in end_candidates:
+        tail = c["tail1"]
+        if not tail:
+            end_scheme.append("X")
+            continue
+        if tail not in letter_map:
+            letter_map[tail] = _next_scheme_letter(next_idx)
+            next_idx += 1
+        end_scheme.append(letter_map[tail])
+
+    while len(end_scheme) < len(lines):
+        end_scheme.append("X")
+
+    return {
+        "scheme": "".join(end_scheme),
+        "families": families,
+        "stats": {
+            "unique_rhyme_families": len(families),
+            "approx_rhyme_pairs": total_pairs,
+            "perfect_families": sum(1 for f in families.values() if f["type"] == "perfect"),
+            "slant_families": sum(1 for f in families.values() if f["type"] == "slant"),
+            "total_lines": len(lines),
+        },
+        "end_scheme": end_scheme,
+    }
+
+# ============================================================
+# API helpers
+# ============================================================
+def search_lyrics(q: str = None, track_name: str = None,
+                  artist_name: str = None, album_name: str = None) -> List[Dict]:
+    params = {}
+    if q: params["q"] = q
+    if track_name: params["track_name"] = track_name
+    if artist_name: params["artist_name"] = artist_name
+    if album_name: params["album_name"] = album_name
+    if not params:
+        return []
+    r = requests.get(f"{BASE_URL}/api/search", params=params, headers=HEADERS, timeout=15)
+    r.raise_for_status()
+    return r.json()
+
+def get_lyrics_by_id(lrclib_id: int) -> Optional[Dict]:
+    r = requests.get(f"{BASE_URL}/api/get/{lrclib_id}", headers=HEADERS, timeout=15)
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    return r.json()
+
+def clean_lyrics(text: str) -> List[str]:
+    if not text:
+        return []
+    lines = []
+    for line in text.splitlines():
+        line = re.sub(r"^\[\d{2}:\d{2}(?:\.\d{2,3})?\]\s*", "", line).strip()
+        if not line or re.match(r"^\[?(verse|chorus|bridge|outro|intro|hook).*\]?$", line, re.I):
+            continue
+        lines.append(line)
+    return lines
+
+def collect_artist_corpus(artist: str, max_songs: int = 12, progress_callback=None) -> List[Dict]:
+    results = search_lyrics(artist_name=artist) or search_lyrics(q=artist)
+    corpus = []
+    seen = set()
+
+    for item in results:
+        if len(corpus) >= max_songs:
+            break
+        if item["id"] in seen or item.get("instrumental"):
+            continue
+        seen.add(item["id"])
+
+        try:
+            full = get_lyrics_by_id(item["id"])
+            time.sleep(REQUEST_DELAY)
+            if not full or not full.get("plainLyrics"):
+                continue
+            lines = clean_lyrics(full["plainLyrics"])
+            if len(lines) < 4:
+                continue
+            analysis = analyze_rhymes(lines)
+            corpus.append({
+                "id": full["id"],
+                "track": full["trackName"],
+                "artist": full["artistName"],
+                "album": full.get("albumName"),
+                "lines": lines,
+                "analysis": analysis,
+                "plain": full["plainLyrics"],
+            })
+            if progress_callback:
+                progress_callback(f"Added: {full['trackName']}")
+        except Exception:
+            continue
+    return corpus
+
+def build_generator(corpus: List[Dict]):
+    transitions = defaultdict(list)
+    for song in corpus:
+        for line in song["lines"]:
+            words = re.findall(r"\b[\w']+\b", line.lower())
+            for i in range(len(words)-1):
+                transitions[words[i]].append(words[i+1])
+
+    def generate_line(max_words=9):
+        import random
+        if not transitions:
+            return "Collect a larger corpus first."
+        start = random.choice(list(transitions.keys()))
+        line = [start]
+        for _ in range(max_words-1):
+            nexts = transitions.get(line[-1], [])
+            if not nexts:
+                break
+            line.append(random.choice(nexts))
+        return " ".join(line).capitalize()
+    return generate_line
+
+# ============================================================
+# GUI
+# ============================================================
+class LyricApp(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Lyric Generator & Advanced Rhyme Analyzer")
+        self.geometry("1150x780")
+        self.minsize(950, 680)
+
+        self.corpus = []
+        self.generator = None
+        self._search_results = []
+
+        self._build_ui()
+        self._apply_style()
+
+    def _apply_style(self):
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        self.configure(bg="#1e1e2e")
+        style.configure("TFrame", background="#1e1e2e")
+        style.configure("TLabel", background="#1e1e2e", foreground="#cdd6f4")
+        style.configure("TButton", padding=6)
+        style.configure("Header.TLabel", font=("Segoe UI", 13, "bold"), foreground="#89b4fa")
+        style.configure("TLabelframe", background="#1e1e2e", foreground="#cdd6f4")
+        style.configure("TLabelframe.Label", background="#1e1e2e", foreground="#89b4fa")
+
+    def _build_ui(self):
+        top = ttk.Frame(self, padding=10)
+        top.pack(fill="x")
+
+        ttk.Label(top, text="Search:", style="Header.TLabel").pack(side="left", padx=(0, 6))
+        self.query_var = tk.StringVar()
+        entry = ttk.Entry(top, textvariable=self.query_var, width=40)
+        entry.pack(side="left", padx=4)
+        entry.bind("<Return>", lambda e: self.do_search())
+
+        ttk.Button(top, text="Search", command=self.do_search).pack(side="left", padx=4)
+
+        ttk.Label(top, text="   Artist:").pack(side="left", padx=(12, 4))
+        self.artist_var = tk.StringVar()
+        ttk.Entry(top, textvariable=self.artist_var, width=22).pack(side="left", padx=4)
+
+        ttk.Button(top, text="Collect Corpus", command=self.do_collect_corpus).pack(side="left", padx=8)
+
+        main = ttk.Frame(self)
+        main.pack(fill="both", expand=True, padx=10, pady=5)
+
+        left = ttk.Frame(main, width=350)
+        left.pack(side="left", fill="y", padx=(0, 8))
+
+        ttk.Label(left, text="Search Results", style="Header.TLabel").pack(anchor="w")
+        self.results_list = tk.Listbox(
+            left, width=46, height=32,
+            bg="#313244", fg="#cdd6f4",
+            selectbackground="#89b4fa", selectforeground="#1e1e2e",
+            font=("Consolas", 10)
+        )
+        self.results_list.pack(fill="both", expand=True, pady=4)
+        self.results_list.bind("<<ListboxSelect>>", self.on_result_select)
+
+        right = ttk.Frame(main)
+        right.pack(side="left", fill="both", expand=True)
+
+        self.notebook = ttk.Notebook(right)
+        self.notebook.pack(fill="both", expand=True)
+
+        # Tab 1 – Lyrics
+        tab1 = ttk.Frame(self.notebook, padding=8)
+        self.notebook.add(tab1, text="Lyrics & Analysis")
+
+        self.lyrics_text = scrolledtext.ScrolledText(
+            tab1, wrap="word", font=("Consolas", 11),
+            bg="#313244", fg="#cdd6f4", insertbackground="#cdd6f4"
+        )
+        self.lyrics_text.pack(fill="both", expand=True)
+
+        # Tab 2 – Corpus
+        tab2 = ttk.Frame(self.notebook, padding=8)
+        self.notebook.add(tab2, text="Corpus & Generator")
+
+        corpus_top = ttk.Frame(tab2)
+        corpus_top.pack(fill="x", pady=(0, 6))
+        ttk.Label(corpus_top, text="Collected songs:").pack(side="left")
+        self.corpus_count_var = tk.StringVar(value="0")
+        ttk.Label(corpus_top, textvariable=self.corpus_count_var, foreground="#a6e3a1").pack(side="left", padx=6)
+        ttk.Button(corpus_top, text="Save Corpus", command=self.save_corpus).pack(side="right", padx=4)
+        ttk.Button(corpus_top, text="Clear Corpus", command=self.clear_corpus).pack(side="right", padx=4)
+
+        self.corpus_list = tk.Listbox(
+            tab2, height=9, bg="#313244", fg="#cdd6f4",
+            selectbackground="#89b4fa", font=("Consolas", 10)
+        )
+        self.corpus_list.pack(fill="x", pady=4)
+
+        gen_frame = ttk.LabelFrame(tab2, text="Simple Style Generator", padding=8)
+        gen_frame.pack(fill="both", expand=True, pady=8)
+        ttk.Button(gen_frame, text="Generate 5 Lines", command=self.do_generate).pack(anchor="w")
+        self.gen_output = scrolledtext.ScrolledText(
+            gen_frame, height=12, wrap="word",
+            font=("Consolas", 11), bg="#313244", fg="#cdd6f4"
+        )
+        self.gen_output.pack(fill="both", expand=True, pady=6)
+
+        self.status_var = tk.StringVar(value="Ready – controlled expansive slant rhymes")
+        ttk.Label(self, textvariable=self.status_var, relief="sunken",
+                  anchor="w", padding=5).pack(fill="x", side="bottom")
+
+    def set_status(self, text: str):
+        self.status_var.set(text)
+        self.update_idletasks()
+
+    def do_search(self):
+        query = self.query_var.get().strip()
+        artist = self.artist_var.get().strip()
+        if not query and not artist:
+            messagebox.showwarning("Input needed", "Enter a search query or artist name.")
+            return
+        self.set_status("Searching…")
+        self.results_list.delete(0, tk.END)
+
+        def worker():
+            try:
+                results = search_lyrics(q=query) if query else search_lyrics(artist_name=artist)
+                self.after(0, lambda: self._show_results(results))
+            except Exception as e:
+                self.after(0, lambda: messagebox.showerror("Search Error", str(e)))
+                self.after(0, lambda: self.set_status("Search failed"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_results(self, results):
+        self._search_results = results
+        self.results_list.delete(0, tk.END)
+        for item in results:
+            self.results_list.insert(tk.END, f"{item.get('artistName','?')} – {item.get('trackName','?')}")
+        self.set_status(f"Found {len(results)} results")
+
+    def on_result_select(self, event):
+        sel = self.results_list.curselection()
+        if not sel:
+            return
+        item = self._search_results[sel[0]]
+        self.set_status(f"Loading {item.get('trackName')}…")
+
+        def worker():
+            try:
+                full = get_lyrics_by_id(item["id"])
+                self.after(0, lambda: self._display_lyrics(full))
+            except Exception as e:
+                self.after(0, lambda: messagebox.showerror("Load Error", str(e)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _display_lyrics(self, data):
+        self.lyrics_text.delete("1.0", tk.END)
+        if not data or not data.get("plainLyrics"):
+            self.lyrics_text.insert(tk.END, "No lyrics available.")
+            self.set_status("No lyrics found")
+            return
+
+        try:
+            lines = clean_lyrics(data["plainLyrics"])
+            analysis = analyze_rhymes(lines)
+
+            header = (
+                f"{data['artistName']} – {data['trackName']}\n"
+                f"Album: {data.get('albumName', '—')}\n\n"
+                f"Rhyme scheme (end): {analysis['scheme']}\n"
+                f"Stats: {analysis['stats']}\n"
+                + "─" * 70 + "\n\n"
+            )
+            self.lyrics_text.insert(tk.END, header)
+
+            for i, line in enumerate(lines):
+                letter = analysis["end_scheme"][i] if i < len(analysis["end_scheme"]) else "?"
+                self.lyrics_text.insert(tk.END, f"{letter:>4}  {line}\n")
+
+            self.lyrics_text.insert(tk.END, "\n\n── Rhyme Families ──\n")
+            for key, fam in analysis["families"].items():
+                typ = fam["type"].upper()
+                words = ", ".join(fam["words"][:12])
+                if len(fam["words"]) > 12:
+                    words += " …"
+                self.lyrics_text.insert(tk.END, f"[{typ}] {words}\n")
+
+            self.set_status(
+                f"Loaded: {data['trackName']}  |  "
+                f"{analysis['stats']['unique_rhyme_families']} families  |  "
+                f"~{analysis['stats']['approx_rhyme_pairs']} pairs"
+            )
+        except Exception as e:
+            self.lyrics_text.insert(tk.END, f"Analysis error:\n{e}")
+            self.set_status("Analysis failed")
+
+    def do_collect_corpus(self):
+        artist = self.artist_var.get().strip()
+        if not artist:
+            messagebox.showwarning("Artist needed", "Type an artist name first.")
+            return
+        self.set_status(f"Collecting songs by “{artist}”…")
+        self.corpus_list.delete(0, tk.END)
+
+        def progress(msg):
+            self.after(0, lambda: self.set_status(msg))
+
+        def worker():
+            try:
+                corpus = collect_artist_corpus(artist, max_songs=10, progress_callback=progress)
+                self.after(0, lambda: self._finish_corpus(corpus))
+            except Exception as e:
+                self.after(0, lambda: messagebox.showerror("Error", str(e)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_corpus(self, corpus):
+        self.corpus = corpus
+        self.generator = build_generator(corpus) if corpus else None
+        self.corpus_list.delete(0, tk.END)
+        for song in corpus:
+            stats = song["analysis"]["stats"]
+            self.corpus_list.insert(
+                tk.END,
+                f"{song['track']}  [{stats['unique_rhyme_families']} fam / ~{stats['approx_rhyme_pairs']} pairs]"
+            )
+        self.corpus_count_var.set(str(len(corpus)))
+        self.set_status(f"Corpus ready – {len(corpus)} songs" if corpus else "No usable songs found")
+
+    def save_corpus(self):
+        if not self.corpus:
+            messagebox.showinfo("Empty", "No corpus to save.")
+            return
+        path = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("JSON", "*.json")])
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.corpus, f, indent=2, ensure_ascii=False)
+            self.set_status(f"Saved → {path}")
+
+    def clear_corpus(self):
+        self.corpus = []
+        self.generator = None
+        self.corpus_list.delete(0, tk.END)
+        self.corpus_count_var.set("0")
+        self.set_status("Corpus cleared")
+
+    def do_generate(self):
+        if not self.generator:
+            messagebox.showinfo("No corpus", "Collect a corpus first.")
+            return
+        self.gen_output.delete("1.0", tk.END)
+        for _ in range(5):
+            self.gen_output.insert(tk.END, self.generator() + "\n\n")
+        self.set_status("Generated 5 lines")
+
+if __name__ == "__main__":
+    app = LyricApp()
+    app.mainloop()
