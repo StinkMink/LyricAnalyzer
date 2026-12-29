@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Lyric Generator & Advanced Rhyme Analyzer (GUI) v1.7.1
-Fixes color coding visibility and reliability.
+Lyric Generator & Advanced Rhyme Analyzer (GUI) v1.7.2
+Aggressive color-tag fix + diagnostic output.
 """
 
 import tkinter as tk
@@ -18,7 +18,7 @@ import pronouncing
 from string import ascii_uppercase
 
 # ---------------------------------------------------------------------------
-# RhymeDB import (lives in rhyme_db/ subfolder)
+# RhymeDB import
 # ---------------------------------------------------------------------------
 try:
     from rhyme_db.rhyme_db import RhymeDB
@@ -27,25 +27,25 @@ except ImportError:
     HAS_RHYME_DB = False
     RhymeDB = None
 
-USER_AGENT = "LyricGeneratorGUI/1.7.1 (https://github.com/StinkMink/LyricAnalyzer)"
+USER_AGENT = "LyricGeneratorGUI/1.7.2 (https://github.com/StinkMink/LyricAnalyzer)"
 BASE_URL = "https://lrclib.net"
 HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json"}
 REQUEST_DELAY = 0.4
 
-# Strong, distinct colors (foreground) + matching soft backgrounds
+# Very distinct colors
 RHYME_COLORS = [
-    ("#cba6f7", "#313244"),  # mauve
-    ("#89b4fa", "#313244"),  # blue
-    ("#a6e3a1", "#313244"),  # green
-    ("#f9e2af", "#313244"),  # yellow
-    ("#fab387", "#313244"),  # peach
-    ("#f38ba8", "#313244"),  # red/pink
-    ("#94e2d5", "#313244"),  # teal
-    ("#74c7ec", "#313244"),  # sky
-    ("#eba0ac", "#313244"),  # flamingo
-    ("#b4befe", "#313244"),  # lavender
-    ("#f5c2e7", "#313244"),  # pink
-    ("#cdd6f4", "#313244"),  # text
+    "#ff79c6",  # pink
+    "#8be9fd",  # cyan
+    "#50fa7b",  # green
+    "#f1fa8c",  # yellow
+    "#ffb86c",  # orange
+    "#bd93f9",  # purple
+    "#ff5555",  # red
+    "#f8f8f2",  # white
+    "#ff79c6",
+    "#8be9fd",
+    "#50fa7b",
+    "#f1fa8c",
 ]
 
 VOWEL_FAMILIES = {
@@ -155,7 +155,6 @@ def analyze_rhymes(lines: List[str], rhyme_db: Optional["RhymeDB"] = None) -> Di
             "phones": phones
         })
 
-    # Pre-load DB rhymes for the end words (if DB available)
     db_rhyme_map = {}
     if rhyme_db is not None:
         for c in end_candidates:
@@ -261,7 +260,6 @@ def analyze_rhymes(lines: List[str], rhyme_db: Optional["RhymeDB"] = None) -> Di
     while len(end_scheme) < len(lines):
         end_scheme.append("X")
 
-    # Build a clean lowercase lookup: word -> color_idx
     word_color = {}
     for key, fam in families.items():
         color_idx = fam["color_idx"]
@@ -378,7 +376,7 @@ def build_generator(corpus: List[Dict]):
 class LyricApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Lyric Generator & Advanced Rhyme Analyzer v1.7.1")
+        self.title("Lyric Generator & Advanced Rhyme Analyzer v1.7.2")
         self.geometry("1150x780")
         self.minsize(950, 680)
 
@@ -390,7 +388,6 @@ class LyricApp(tk.Tk):
         self._init_rhyme_db()
         self._build_ui()
         self._apply_style()
-        self._setup_tags()          # must be after lyrics_text exists
 
     def _init_rhyme_db(self):
         if not HAS_RHYME_DB:
@@ -415,19 +412,20 @@ class LyricApp(tk.Tk):
         style.configure("TLabelframe", background="#1e1e2e", foreground="#cdd6f4")
         style.configure("TLabelframe.Label", background="#1e1e2e", foreground="#89b4fa")
 
-    def _setup_tags(self):
-        """Create text tags for each rhyme color."""
-        for i, (fg, bg) in enumerate(RHYME_COLORS):
+    def _ensure_tags(self):
+        """Configure color tags every time we display lyrics (more reliable)."""
+        for i, color in enumerate(RHYME_COLORS):
             tag = f"rhyme_{i}"
             self.lyrics_text.tag_configure(
                 tag,
-                foreground=fg,
-                background="#45475a",   # subtle highlight so color is obvious
+                foreground=color,
+                background="#44475a",
                 font=("Consolas", 11, "bold")
             )
-        self.lyrics_text.tag_configure("scheme", foreground="#6c7086", font=("Consolas", 10))
-        self.lyrics_text.tag_configure("header", foreground="#89b4fa", font=("Consolas", 11, "bold"))
-        self.lyrics_text.tag_configure("family_label", foreground="#a6adc8", font=("Consolas", 10))
+        self.lyrics_text.tag_configure("scheme", foreground="#6272a4", font=("Consolas", 10))
+        self.lyrics_text.tag_configure("header", foreground="#8be9fd", font=("Consolas", 11, "bold"))
+        self.lyrics_text.tag_configure("family_label", foreground="#6272a4", font=("Consolas", 10))
+        self.lyrics_text.tag_configure("diag", foreground="#ff5555", font=("Consolas", 10, "bold"))
 
     def _build_ui(self):
         top = ttk.Frame(self, padding=10)
@@ -456,8 +454,8 @@ class LyricApp(tk.Tk):
         ttk.Label(left, text="Search Results", style="Header.TLabel").pack(anchor="w")
         self.results_list = tk.Listbox(
             left, width=46, height=32,
-            bg="#313244", fg="#cdd6f4",
-            selectbackground="#89b4fa", selectforeground="#1e1e2e",
+            bg="#282a36", fg="#f8f8f2",
+            selectbackground="#bd93f9", selectforeground="#282a36",
             font=("Consolas", 10)
         )
         self.results_list.pack(fill="both", expand=True, pady=4)
@@ -474,7 +472,7 @@ class LyricApp(tk.Tk):
 
         self.lyrics_text = scrolledtext.ScrolledText(
             tab1, wrap="word", font=("Consolas", 11),
-            bg="#313244", fg="#cdd6f4", insertbackground="#cdd6f4"
+            bg="#282a36", fg="#f8f8f2", insertbackground="#f8f8f2"
         )
         self.lyrics_text.pack(fill="both", expand=True)
 
@@ -485,13 +483,13 @@ class LyricApp(tk.Tk):
         corpus_top.pack(fill="x", pady=(0, 6))
         ttk.Label(corpus_top, text="Collected songs:").pack(side="left")
         self.corpus_count_var = tk.StringVar(value="0")
-        ttk.Label(corpus_top, textvariable=self.corpus_count_var, foreground="#a6e3a1").pack(side="left", padx=6)
+        ttk.Label(corpus_top, textvariable=self.corpus_count_var, foreground="#50fa7b").pack(side="left", padx=6)
         ttk.Button(corpus_top, text="Save Corpus", command=self.save_corpus).pack(side="right", padx=4)
         ttk.Button(corpus_top, text="Clear Corpus", command=self.clear_corpus).pack(side="right", padx=4)
 
         self.corpus_list = tk.Listbox(
-            tab2, height=9, bg="#313244", fg="#cdd6f4",
-            selectbackground="#89b4fa", font=("Consolas", 10)
+            tab2, height=9, bg="#282a36", fg="#f8f8f2",
+            selectbackground="#bd93f9", font=("Consolas", 10)
         )
         self.corpus_list.pack(fill="x", pady=4)
 
@@ -500,22 +498,21 @@ class LyricApp(tk.Tk):
         ttk.Button(gen_frame, text="Generate 5 Lines", command=self.do_generate).pack(anchor="w")
         self.gen_output = scrolledtext.ScrolledText(
             gen_frame, height=12, wrap="word",
-            font=("Consolas", 11), bg="#313244", fg="#cdd6f4"
+            font=("Consolas", 11), bg="#282a36", fg="#f8f8f2"
         )
         self.gen_output.pack(fill="both", expand=True, pady=6)
 
-        # Status bar
         status_frame = ttk.Frame(self)
         status_frame.pack(fill="x", side="bottom")
 
-        self.status_var = tk.StringVar(value="Ready – v1.7.1")
+        self.status_var = tk.StringVar(value="Ready – v1.7.2")
         ttk.Label(status_frame, textvariable=self.status_var, relief="sunken",
                   anchor="w", padding=5).pack(side="left", fill="x", expand=True)
 
         self.db_status_var = tk.StringVar()
         self._update_db_status()
         ttk.Label(status_frame, textvariable=self.db_status_var, relief="sunken",
-                  anchor="e", padding=5, foreground="#a6e3a1").pack(side="right")
+                  anchor="e", padding=5, foreground="#50fa7b").pack(side="right")
 
     def _update_db_status(self):
         if self.rhyme_db is None:
@@ -573,6 +570,8 @@ class LyricApp(tk.Tk):
 
     def _display_lyrics(self, data):
         self.lyrics_text.delete("1.0", tk.END)
+        self._ensure_tags()   # re-apply tags every time
+
         if not data or not data.get("plainLyrics"):
             self.lyrics_text.insert(tk.END, "No lyrics available.")
             self.set_status("No lyrics found")
@@ -581,6 +580,14 @@ class LyricApp(tk.Tk):
         try:
             lines = clean_lyrics(data["plainLyrics"])
             analysis = analyze_rhymes(lines, rhyme_db=self.rhyme_db)
+
+            # Diagnostic line so we can see if tags work at all
+            self.lyrics_text.insert(tk.END, "COLOR TEST: ", "header")
+            self.lyrics_text.insert(tk.END, "pink ", "rhyme_0")
+            self.lyrics_text.insert(tk.END, "cyan ", "rhyme_1")
+            self.lyrics_text.insert(tk.END, "green ", "rhyme_2")
+            self.lyrics_text.insert(tk.END, "yellow ", "rhyme_3")
+            self.lyrics_text.insert(tk.END, "orange\n\n", "rhyme_4")
 
             header = (
                 f"{data['artistName']} – {data['trackName']}\n"
@@ -593,11 +600,17 @@ class LyricApp(tk.Tk):
 
             word_color = analysis.get("word_color", {})
 
+            # Debug: how many words will be colored?
+            self.lyrics_text.insert(
+                tk.END,
+                f"[diag] {len(word_color)} unique words will be colored\n\n",
+                "diag"
+            )
+
             for i, line in enumerate(lines):
                 letter = analysis["end_scheme"][i] if i < len(analysis["end_scheme"]) else "?"
                 self.lyrics_text.insert(tk.END, f"{letter:>4}  ", "scheme")
 
-                # Split keeping the words as separate tokens
                 parts = re.split(r"(\b[\w']+\b)", line)
                 for part in parts:
                     if not part:
@@ -610,7 +623,6 @@ class LyricApp(tk.Tk):
                         self.lyrics_text.insert(tk.END, part)
                 self.lyrics_text.insert(tk.END, "\n")
 
-            # Family legend
             self.lyrics_text.insert(tk.END, "\n\n── Rhyme Families ──\n", "header")
             for key, fam in analysis["families"].items():
                 typ = fam["type"].upper()
