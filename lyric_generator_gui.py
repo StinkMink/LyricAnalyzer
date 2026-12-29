@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Lyric Generator & Advanced Rhyme Analyzer (GUI) v1.7
-Integrates the local RhymeDB (Datamuse-backed) into analysis.
+Lyric Generator & Advanced Rhyme Analyzer (GUI) v1.7.1
+Fixes color coding visibility and reliability.
 """
 
 import tkinter as tk
@@ -27,25 +27,25 @@ except ImportError:
     HAS_RHYME_DB = False
     RhymeDB = None
 
-USER_AGENT = "LyricGeneratorGUI/1.7 (https://github.com/StinkMink/LyricAnalyzer)"
+USER_AGENT = "LyricGeneratorGUI/1.7.1 (https://github.com/StinkMink/LyricAnalyzer)"
 BASE_URL = "https://lrclib.net"
 HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json"}
 REQUEST_DELAY = 0.4
 
-# Color palette for rhyme families (works on dark background)
+# Strong, distinct colors (foreground) + matching soft backgrounds
 RHYME_COLORS = [
-    "#cba6f7",  # mauve
-    "#89b4fa",  # blue
-    "#a6e3a1",  # green
-    "#f9e2af",  # yellow
-    "#fab387",  # peach
-    "#f38ba8",  # red/pink
-    "#94e2d5",  # teal
-    "#74c7ec",  # sky
-    "#eba0ac",  # flamingo
-    "#b4befe",  # lavender
-    "#f5c2e7",  # pink
-    "#cdd6f4",  # text
+    ("#cba6f7", "#313244"),  # mauve
+    ("#89b4fa", "#313244"),  # blue
+    ("#a6e3a1", "#313244"),  # green
+    ("#f9e2af", "#313244"),  # yellow
+    ("#fab387", "#313244"),  # peach
+    ("#f38ba8", "#313244"),  # red/pink
+    ("#94e2d5", "#313244"),  # teal
+    ("#74c7ec", "#313244"),  # sky
+    ("#eba0ac", "#313244"),  # flamingo
+    ("#b4befe", "#313244"),  # lavender
+    ("#f5c2e7", "#313244"),  # pink
+    ("#cdd6f4", "#313244"),  # text
 ]
 
 VOWEL_FAMILIES = {
@@ -133,11 +133,6 @@ def _next_scheme_letter(n: int) -> str:
 
 
 def analyze_rhymes(lines: List[str], rhyme_db: Optional["RhymeDB"] = None) -> Dict:
-    """
-    Analyze end rhymes.
-    When a RhymeDB is provided, known Datamuse relationships are used
-    to strengthen grouping (especially for slant / imperfect matches).
-    """
     tokenized = []
     for line in lines:
         words = re.findall(r"\b[\w']+\b", line)
@@ -161,7 +156,7 @@ def analyze_rhymes(lines: List[str], rhyme_db: Optional["RhymeDB"] = None) -> Di
         })
 
     # Pre-load DB rhymes for the end words (if DB available)
-    db_rhyme_map = {}  # lower(word) -> set of lower(rhyme_words)
+    db_rhyme_map = {}
     if rhyme_db is not None:
         for c in end_candidates:
             w = c["word"].lower()
@@ -177,7 +172,6 @@ def analyze_rhymes(lines: List[str], rhyme_db: Optional["RhymeDB"] = None) -> Di
         a, b = w1.lower(), w2.lower()
         return b in db_rhyme_map.get(a, set()) or a in db_rhyme_map.get(b, set())
 
-    # ---- Perfect groups (phonetic) ----
     perfect_groups = defaultdict(list)
     for c in end_candidates:
         if c["tail1"]:
@@ -205,7 +199,6 @@ def analyze_rhymes(lines: List[str], rhyme_db: Optional["RhymeDB"] = None) -> Di
 
     remaining = [c for c in end_candidates if c["line"] not in used_lines]
 
-    # ---- Slant / DB-assisted clusters ----
     slant_clusters = []
     assigned = set()
 
@@ -233,7 +226,6 @@ def analyze_rhymes(lines: List[str], rhyme_db: Optional["RhymeDB"] = None) -> Di
             slant_clusters.append(cluster)
 
     for cluster in slant_clusters:
-        # Determine dominant source for this cluster
         has_db = any(
             db_says_rhyme(cluster[0]["word"], c["word"]) for c in cluster[1:]
         )
@@ -269,11 +261,12 @@ def analyze_rhymes(lines: List[str], rhyme_db: Optional["RhymeDB"] = None) -> Di
     while len(end_scheme) < len(lines):
         end_scheme.append("X")
 
-    # word -> list of family keys
-    word_to_families = defaultdict(list)
+    # Build a clean lowercase lookup: word -> color_idx
+    word_color = {}
     for key, fam in families.items():
+        color_idx = fam["color_idx"]
         for w in fam["words"]:
-            word_to_families[w.lower()].append(key)
+            word_color[w.lower()] = color_idx
 
     return {
         "scheme": "".join(end_scheme),
@@ -287,7 +280,7 @@ def analyze_rhymes(lines: List[str], rhyme_db: Optional["RhymeDB"] = None) -> Di
             "db_assisted": sum(1 for f in families.values() if f.get("source") == "db+phonetic"),
         },
         "end_scheme": end_scheme,
-        "word_to_families": dict(word_to_families),
+        "word_color": word_color,
         "tokenized": tokenized,
     }
 
@@ -385,7 +378,7 @@ def build_generator(corpus: List[Dict]):
 class LyricApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Lyric Generator & Advanced Rhyme Analyzer v1.7")
+        self.title("Lyric Generator & Advanced Rhyme Analyzer v1.7.1")
         self.geometry("1150x780")
         self.minsize(950, 680)
 
@@ -397,13 +390,12 @@ class LyricApp(tk.Tk):
         self._init_rhyme_db()
         self._build_ui()
         self._apply_style()
-        self._setup_tags()
+        self._setup_tags()          # must be after lyrics_text exists
 
     def _init_rhyme_db(self):
         if not HAS_RHYME_DB:
             return
         try:
-            # Prefer the database inside the rhyme_db folder next to this script
             db_path = Path(__file__).parent / "rhyme_db" / "rhyme_dictionary.db"
             self.rhyme_db = RhymeDB(db_path=db_path)
             stats = self.rhyme_db.stats()
@@ -424,11 +416,13 @@ class LyricApp(tk.Tk):
         style.configure("TLabelframe.Label", background="#1e1e2e", foreground="#89b4fa")
 
     def _setup_tags(self):
-        for i, color in enumerate(RHYME_COLORS):
+        """Create text tags for each rhyme color."""
+        for i, (fg, bg) in enumerate(RHYME_COLORS):
             tag = f"rhyme_{i}"
             self.lyrics_text.tag_configure(
                 tag,
-                foreground=color,
+                foreground=fg,
+                background="#45475a",   # subtle highlight so color is obvious
                 font=("Consolas", 11, "bold")
             )
         self.lyrics_text.tag_configure("scheme", foreground="#6c7086", font=("Consolas", 10))
@@ -510,11 +504,11 @@ class LyricApp(tk.Tk):
         )
         self.gen_output.pack(fill="both", expand=True, pady=6)
 
-        # Status bar with DB info
+        # Status bar
         status_frame = ttk.Frame(self)
         status_frame.pack(fill="x", side="bottom")
 
-        self.status_var = tk.StringVar(value="Ready – v1.7")
+        self.status_var = tk.StringVar(value="Ready – v1.7.1")
         ttk.Label(status_frame, textvariable=self.status_var, relief="sunken",
                   anchor="w", padding=5).pack(side="left", fill="x", expand=True)
 
@@ -597,27 +591,26 @@ class LyricApp(tk.Tk):
             )
             self.lyrics_text.insert(tk.END, header, "header")
 
-            word_to_families = analysis.get("word_to_families", {})
-            families = analysis["families"]
+            word_color = analysis.get("word_color", {})
 
             for i, line in enumerate(lines):
                 letter = analysis["end_scheme"][i] if i < len(analysis["end_scheme"]) else "?"
                 self.lyrics_text.insert(tk.END, f"{letter:>4}  ", "scheme")
 
+                # Split keeping the words as separate tokens
                 parts = re.split(r"(\b[\w']+\b)", line)
                 for part in parts:
                     if not part:
                         continue
                     lower = part.lower()
-                    if lower in word_to_families and word_to_families[lower]:
-                        fam_key = word_to_families[lower][0]
-                        color_idx = families[fam_key].get("color_idx", 0)
-                        tag = f"rhyme_{color_idx}"
+                    if lower in word_color:
+                        tag = f"rhyme_{word_color[lower]}"
                         self.lyrics_text.insert(tk.END, part, tag)
                     else:
                         self.lyrics_text.insert(tk.END, part)
                 self.lyrics_text.insert(tk.END, "\n")
 
+            # Family legend
             self.lyrics_text.insert(tk.END, "\n\n── Rhyme Families ──\n", "header")
             for key, fam in analysis["families"].items():
                 typ = fam["type"].upper()
@@ -645,7 +638,8 @@ class LyricApp(tk.Tk):
             self._update_db_status()
 
         except Exception as e:
-            self.lyrics_text.insert(tk.END, f"Analysis error:\n{e}")
+            import traceback
+            self.lyrics_text.insert(tk.END, f"Analysis error:\n{e}\n\n{traceback.format_exc()}")
             self.set_status("Analysis failed")
 
     def do_collect_corpus(self):
