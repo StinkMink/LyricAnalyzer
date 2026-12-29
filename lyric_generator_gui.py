@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
-Lyric Generator & Advanced Rhyme Analyzer (GUI)
-Tuned for artists who use heavy slant, multi-syllabic and internal rhymes,
-while keeping pair counts realistic.
+Lyric Generator & Advanced Rhyme Analyzer (GUI) v1.5
+Tighter slant matching so groups are more meaningful.
 """
 
 import tkinter as tk
@@ -17,17 +16,10 @@ from typing import List, Dict, Optional
 import pronouncing
 from string import ascii_uppercase
 
-# ============================================================
-# Configuration
-# ============================================================
-USER_AGENT = "LyricGeneratorGUI/1.4 (https://github.com/StinkMink/LyricAnalyzer)"
+USER_AGENT = "LyricGeneratorGUI/1.5 (https://github.com/StinkMink/LyricAnalyzer)"
 BASE_URL = "https://lrclib.net"
 HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json"}
 REQUEST_DELAY = 0.4
-
-# ============================================================
-# Phonetic helpers – controlled expansive slant
-# ============================================================
 
 VOWEL_FAMILIES = {
     "IY": "high_front", "IH": "high_front",
@@ -35,6 +27,15 @@ VOWEL_FAMILIES = {
     "UW": "high_back", "UH": "high_back",
     "OW": "mid_back", "AO": "mid_back", "AA": "mid_back",
     "AH": "central", "ER": "central", "AW": "central", "AY": "central", "OY": "central",
+}
+
+CONSONANT_CLASSES = {
+    "P": "stop", "B": "stop", "T": "stop", "D": "stop", "K": "stop", "G": "stop",
+    "F": "fric", "V": "fric", "TH": "fric", "DH": "fric", "S": "fric", "Z": "fric", "SH": "fric", "ZH": "fric",
+    "CH": "affric", "JH": "affric",
+    "M": "nasal", "N": "nasal", "NG": "nasal",
+    "L": "liquid", "R": "liquid",
+    "W": "glide", "Y": "glide",
 }
 
 def get_phones(word: str) -> Optional[List[str]]:
@@ -66,8 +67,20 @@ def rhyming_tail(phones: List[str], syllables: int = 1) -> str:
     start = stress_pos[-min(syllables, len(stress_pos))]
     return " ".join(phones[start:])
 
+def get_coda(phones: List[str]) -> List[str]:
+    return [p for p in phones if not p[-1].isdigit()]
+
+def coda_similar(coda_a: List[str], coda_b: List[str]) -> bool:
+    if not coda_a or not coda_b:
+        return False
+    if coda_a[-1] == coda_b[-1]:
+        return True
+    ca = CONSONANT_CLASSES.get(coda_a[-1], coda_a[-1])
+    cb = CONSONANT_CLASSES.get(coda_b[-1], coda_b[-1])
+    return ca == cb
+
 def is_expansive_slant(tail_a: str, tail_b: str) -> bool:
-    """Permissive but controlled slant matching."""
+    """Tighter slant: same nucleus OR (same family + similar coda)."""
     if not tail_a or not tail_b:
         return False
     pa = tail_a.split()
@@ -78,19 +91,12 @@ def is_expansive_slant(tail_a: str, tail_b: str) -> bool:
     if not va or not vb:
         return False
 
-    # Same nucleus
     if va == vb:
         return True
 
-    # Same vowel family
     if VOWEL_FAMILIES.get(va) == VOWEL_FAMILIES.get(vb):
-        return True
-
-    # Shared final consonant
-    coda_a = [p for p in pa if not p[-1].isdigit()]
-    coda_b = [p for p in pb if not p[-1].isdigit()]
-    if coda_a and coda_b and coda_a[-1] == coda_b[-1]:
-        return True
+        if coda_similar(get_coda(pa), get_coda(pb)):
+            return True
 
     return False
 
@@ -104,18 +110,11 @@ def _next_scheme_letter(n: int) -> str:
     return result
 
 def analyze_rhymes(lines: List[str]) -> Dict:
-    """
-    Balanced rhyme analysis:
-    - Perfect end-rhymes grouped tightly
-    - Expansive slant only on end-of-line words (clustered)
-    - Realistic pair counts
-    """
     tokenized = []
     for line in lines:
         words = re.findall(r"\b[\w']+\b", line)
         tokenized.append([(w, get_phones(w)) for w in words])
 
-    # Focus on end-of-line words
     end_candidates = []
     for line_idx, tokens in enumerate(tokenized):
         if not tokens:
@@ -133,7 +132,6 @@ def analyze_rhymes(lines: List[str]) -> Dict:
             "phones": phones
         })
 
-    # ----- Perfect end-rhyme families -----
     perfect_groups = defaultdict(list)
     for c in end_candidates:
         if c["tail1"]:
@@ -157,7 +155,6 @@ def analyze_rhymes(lines: List[str]) -> Dict:
             used_lines.add(i["line"])
         family_id += 1
 
-    # ----- Controlled expansive slant (remaining end words only) -----
     remaining = [c for c in end_candidates if c["line"] not in used_lines]
 
     slant_clusters = []
@@ -189,13 +186,11 @@ def analyze_rhymes(lines: List[str]) -> Dict:
         }
         family_id += 1
 
-    # Realistic pair count
     total_pairs = 0
     for f in families.values():
         n = len(f["lines"])
         total_pairs += n * (n - 1) // 2
 
-    # Classic scheme letters
     end_scheme = []
     letter_map = {}
     next_idx = 0
@@ -225,9 +220,6 @@ def analyze_rhymes(lines: List[str]) -> Dict:
         "end_scheme": end_scheme,
     }
 
-# ============================================================
-# API helpers
-# ============================================================
 def search_lyrics(q: str = None, track_name: str = None,
                   artist_name: str = None, album_name: str = None) -> List[Dict]:
     params = {}
@@ -317,13 +309,10 @@ def build_generator(corpus: List[Dict]):
         return " ".join(line).capitalize()
     return generate_line
 
-# ============================================================
-# GUI
-# ============================================================
 class LyricApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Lyric Generator & Advanced Rhyme Analyzer")
+        self.title("Lyric Generator & Advanced Rhyme Analyzer v1.5")
         self.geometry("1150x780")
         self.minsize(950, 680)
 
@@ -385,7 +374,6 @@ class LyricApp(tk.Tk):
         self.notebook = ttk.Notebook(right)
         self.notebook.pack(fill="both", expand=True)
 
-        # Tab 1 – Lyrics
         tab1 = ttk.Frame(self.notebook, padding=8)
         self.notebook.add(tab1, text="Lyrics & Analysis")
 
@@ -395,7 +383,6 @@ class LyricApp(tk.Tk):
         )
         self.lyrics_text.pack(fill="both", expand=True)
 
-        # Tab 2 – Corpus
         tab2 = ttk.Frame(self.notebook, padding=8)
         self.notebook.add(tab2, text="Corpus & Generator")
 
@@ -422,7 +409,7 @@ class LyricApp(tk.Tk):
         )
         self.gen_output.pack(fill="both", expand=True, pady=6)
 
-        self.status_var = tk.StringVar(value="Ready – controlled expansive slant rhymes")
+        self.status_var = tk.StringVar(value="Ready – v1.5 tighter slant rhymes")
         ttk.Label(self, textvariable=self.status_var, relief="sunken",
                   anchor="w", padding=5).pack(fill="x", side="bottom")
 
