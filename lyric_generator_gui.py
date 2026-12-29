@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Lyric Generator & Advanced Rhyme Analyzer (GUI) v1.5
-Tighter slant matching so groups are more meaningful.
+Lyric Generator & Advanced Rhyme Analyzer (GUI) v1.6
+Adds color-coded highlighting of detected rhymes.
 """
 
 import tkinter as tk
@@ -12,14 +12,30 @@ import json
 import time
 import threading
 from collections import defaultdict
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Tuple
 import pronouncing
 from string import ascii_uppercase
 
-USER_AGENT = "LyricGeneratorGUI/1.5 (https://github.com/StinkMink/LyricAnalyzer)"
+USER_AGENT = "LyricGeneratorGUI/1.6 (https://github.com/StinkMink/LyricAnalyzer)"
 BASE_URL = "https://lrclib.net"
 HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json"}
 REQUEST_DELAY = 0.4
+
+# Color palette for rhyme families (works on dark background)
+RHYME_COLORS = [
+    "#cba6f7",  # mauve
+    "#89b4fa",  # blue
+    "#a6e3a1",  # green
+    "#f9e2af",  # yellow
+    "#fab387",  # peach
+    "#f38ba8",  # red/pink
+    "#94e2d5",  # teal
+    "#74c7ec",  # sky
+    "#eba0ac",  # flamingo
+    "#b4befe",  # lavender
+    "#f5c2e7",  # pink
+    "#cdd6f4",  # text
+]
 
 VOWEL_FAMILIES = {
     "IY": "high_front", "IH": "high_front",
@@ -80,24 +96,19 @@ def coda_similar(coda_a: List[str], coda_b: List[str]) -> bool:
     return ca == cb
 
 def is_expansive_slant(tail_a: str, tail_b: str) -> bool:
-    """Tighter slant: same nucleus OR (same family + similar coda)."""
     if not tail_a or not tail_b:
         return False
     pa = tail_a.split()
     pb = tail_b.split()
-
     va = get_vowel_nucleus(pa)
     vb = get_vowel_nucleus(pb)
     if not va or not vb:
         return False
-
     if va == vb:
         return True
-
     if VOWEL_FAMILIES.get(va) == VOWEL_FAMILIES.get(vb):
         if coda_similar(get_coda(pa), get_coda(pb)):
             return True
-
     return False
 
 def _next_scheme_letter(n: int) -> str:
@@ -149,7 +160,8 @@ def analyze_rhymes(lines: List[str]) -> Dict:
             "type": "perfect",
             "tail": tail,
             "words": sorted(set(i["word"] for i in items)),
-            "lines": [i["line"] for i in items]
+            "lines": [i["line"] for i in items],
+            "color_idx": family_id % len(RHYME_COLORS),
         }
         for i in items:
             used_lines.add(i["line"])
@@ -182,7 +194,8 @@ def analyze_rhymes(lines: List[str]) -> Dict:
             "type": "slant",
             "tail": " ~ ".join(sorted(set(c["tail1"] for c in cluster if c["tail1"]))),
             "words": sorted(set(c["word"] for c in cluster)),
-            "lines": [c["line"] for c in cluster]
+            "lines": [c["line"] for c in cluster],
+            "color_idx": family_id % len(RHYME_COLORS),
         }
         family_id += 1
 
@@ -207,6 +220,12 @@ def analyze_rhymes(lines: List[str]) -> Dict:
     while len(end_scheme) < len(lines):
         end_scheme.append("X")
 
+    # Build word -> list of family keys that contain it (for coloring)
+    word_to_families = defaultdict(list)
+    for key, fam in families.items():
+        for w in fam["words"]:
+            word_to_families[w.lower()].append(key)
+
     return {
         "scheme": "".join(end_scheme),
         "families": families,
@@ -218,6 +237,8 @@ def analyze_rhymes(lines: List[str]) -> Dict:
             "total_lines": len(lines),
         },
         "end_scheme": end_scheme,
+        "word_to_families": dict(word_to_families),
+        "tokenized": tokenized,
     }
 
 def search_lyrics(q: str = None, track_name: str = None,
@@ -309,10 +330,11 @@ def build_generator(corpus: List[Dict]):
         return " ".join(line).capitalize()
     return generate_line
 
+
 class LyricApp(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Lyric Generator & Advanced Rhyme Analyzer v1.5")
+        self.title("Lyric Generator & Advanced Rhyme Analyzer v1.6")
         self.geometry("1150x780")
         self.minsize(950, 680)
 
@@ -322,6 +344,7 @@ class LyricApp(tk.Tk):
 
         self._build_ui()
         self._apply_style()
+        self._setup_tags()
 
     def _apply_style(self):
         style = ttk.Style(self)
@@ -333,6 +356,20 @@ class LyricApp(tk.Tk):
         style.configure("Header.TLabel", font=("Segoe UI", 13, "bold"), foreground="#89b4fa")
         style.configure("TLabelframe", background="#1e1e2e", foreground="#cdd6f4")
         style.configure("TLabelframe.Label", background="#1e1e2e", foreground="#89b4fa")
+
+    def _setup_tags(self):
+        """Create text tags for each rhyme color."""
+        for i, color in enumerate(RHYME_COLORS):
+            tag = f"rhyme_{i}"
+            self.lyrics_text.tag_configure(
+                tag,
+                foreground=color,
+                font=("Consolas", 11, "bold")
+            )
+        # scheme letter tag
+        self.lyrics_text.tag_configure("scheme", foreground="#6c7086", font=("Consolas", 10))
+        self.lyrics_text.tag_configure("header", foreground="#89b4fa", font=("Consolas", 11, "bold"))
+        self.lyrics_text.tag_configure("family_label", foreground="#a6adc8", font=("Consolas", 10))
 
     def _build_ui(self):
         top = ttk.Frame(self, padding=10)
@@ -409,7 +446,7 @@ class LyricApp(tk.Tk):
         )
         self.gen_output.pack(fill="both", expand=True, pady=6)
 
-        self.status_var = tk.StringVar(value="Ready – v1.5 tighter slant rhymes")
+        self.status_var = tk.StringVar(value="Ready – v1.6 color-coded rhymes")
         ttk.Label(self, textvariable=self.status_var, relief="sunken",
                   anchor="w", padding=5).pack(fill="x", side="bottom")
 
@@ -468,6 +505,7 @@ class LyricApp(tk.Tk):
             lines = clean_lyrics(data["plainLyrics"])
             analysis = analyze_rhymes(lines)
 
+            # Header
             header = (
                 f"{data['artistName']} – {data['trackName']}\n"
                 f"Album: {data.get('albumName', '—')}\n\n"
@@ -475,19 +513,43 @@ class LyricApp(tk.Tk):
                 f"Stats: {analysis['stats']}\n"
                 + "─" * 70 + "\n\n"
             )
-            self.lyrics_text.insert(tk.END, header)
+            self.lyrics_text.insert(tk.END, header, "header")
 
+            word_to_families = analysis.get("word_to_families", {})
+            families = analysis["families"]
+
+            # Display each line with colored rhyme words
             for i, line in enumerate(lines):
                 letter = analysis["end_scheme"][i] if i < len(analysis["end_scheme"]) else "?"
-                self.lyrics_text.insert(tk.END, f"{letter:>4}  {line}\n")
+                self.lyrics_text.insert(tk.END, f"{letter:>4}  ", "scheme")
 
-            self.lyrics_text.insert(tk.END, "\n\n── Rhyme Families ──\n")
+                # Split line into tokens while keeping separators
+                parts = re.split(r"(\b[\w']+\b)", line)
+                for part in parts:
+                    if not part:
+                        continue
+                    lower = part.lower()
+                    if lower in word_to_families and word_to_families[lower]:
+                        # Use the first matching family's color
+                        fam_key = word_to_families[lower][0]
+                        color_idx = families[fam_key].get("color_idx", 0)
+                        tag = f"rhyme_{color_idx}"
+                        self.lyrics_text.insert(tk.END, part, tag)
+                    else:
+                        self.lyrics_text.insert(tk.END, part)
+                self.lyrics_text.insert(tk.END, "\n")
+
+            # Family legend
+            self.lyrics_text.insert(tk.END, "\n\n── Rhyme Families ──\n", "header")
             for key, fam in analysis["families"].items():
                 typ = fam["type"].upper()
-                words = ", ".join(fam["words"][:12])
-                if len(fam["words"]) > 12:
+                color_idx = fam.get("color_idx", 0)
+                tag = f"rhyme_{color_idx}"
+                words = ", ".join(fam["words"][:14])
+                if len(fam["words"]) > 14:
                     words += " …"
-                self.lyrics_text.insert(tk.END, f"[{typ}] {words}\n")
+                self.lyrics_text.insert(tk.END, f"[{typ}] ", "family_label")
+                self.lyrics_text.insert(tk.END, words + "\n", tag)
 
             self.set_status(
                 f"Loaded: {data['trackName']}  |  "
@@ -514,31 +576,18 @@ class LyricApp(tk.Tk):
                 corpus = collect_artist_corpus(artist, max_songs=10, progress_callback=progress)
                 self.after(0, lambda: self._finish_corpus(corpus))
             except Exception as e:
-                self.after(0, lambda: messagebox.showerror("Error", str(e)))
+                self.after(0, lambda: messagebox.showerror("Corpus Error", str(e)))
+                self.after(0, lambda: self.set_status("Corpus collection failed"))
         threading.Thread(target=worker, daemon=True).start()
 
     def _finish_corpus(self, corpus):
         self.corpus = corpus
-        self.generator = build_generator(corpus) if corpus else None
+        self.generator = build_generator(corpus)
         self.corpus_list.delete(0, tk.END)
         for song in corpus:
-            stats = song["analysis"]["stats"]
-            self.corpus_list.insert(
-                tk.END,
-                f"{song['track']}  [{stats['unique_rhyme_families']} fam / ~{stats['approx_rhyme_pairs']} pairs]"
-            )
+            self.corpus_list.insert(tk.END, f"{song['artist']} – {song['track']}")
         self.corpus_count_var.set(str(len(corpus)))
-        self.set_status(f"Corpus ready – {len(corpus)} songs" if corpus else "No usable songs found")
-
-    def save_corpus(self):
-        if not self.corpus:
-            messagebox.showinfo("Empty", "No corpus to save.")
-            return
-        path = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("JSON", "*.json")])
-        if path:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(self.corpus, f, indent=2, ensure_ascii=False)
-            self.set_status(f"Saved → {path}")
+        self.set_status(f"Corpus ready: {len(corpus)} songs")
 
     def clear_corpus(self):
         self.corpus = []
@@ -547,14 +596,40 @@ class LyricApp(tk.Tk):
         self.corpus_count_var.set("0")
         self.set_status("Corpus cleared")
 
+    def save_corpus(self):
+        if not self.corpus:
+            messagebox.showinfo("Empty", "No corpus to save.")
+            return
+        path = filedialog.asksaveasfilename(
+            defaultextension=".json",
+            filetypes=[("JSON", "*.json")]
+        )
+        if not path:
+            return
+        # Strip analysis to keep file smaller
+        data = []
+        for s in self.corpus:
+            data.append({
+                "id": s["id"],
+                "track": s["track"],
+                "artist": s["artist"],
+                "album": s.get("album"),
+                "lines": s["lines"],
+                "plain": s.get("plain"),
+            })
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        self.set_status(f"Corpus saved → {path}")
+
     def do_generate(self):
         if not self.generator:
             messagebox.showinfo("No corpus", "Collect a corpus first.")
             return
         self.gen_output.delete("1.0", tk.END)
         for _ in range(5):
-            self.gen_output.insert(tk.END, self.generator() + "\n\n")
-        self.set_status("Generated 5 lines")
+            line = self.generator()
+            self.gen_output.insert(tk.END, line + "\n")
+
 
 if __name__ == "__main__":
     app = LyricApp()
